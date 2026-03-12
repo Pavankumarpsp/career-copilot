@@ -4,15 +4,10 @@ import sys
 import os
 
 # Database Config
-HOST = 'localhost'
+HOST = '127.0.0.1'
 USER = 'root'
 PORT = 3306
-PASSWORD = 'wuljplvxxttgcjej' # Using the App Password? NO. Wait.
-# User changed app.py config for MAIL, but DB config is different.
-# Check app.py for DB config.
-# Step 35: User changed DB password to 'Pavan@22'.
-
-DB_PASSWORD = 'Pavan@22'
+DB_PASSWORD = ''  # Blank password for MySQL
 DB_NAME = 'quizapp'
 
 SQL_FILE_PATH = os.path.join("DB", "quizappstructure.sql")

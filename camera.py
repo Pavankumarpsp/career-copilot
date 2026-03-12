@@ -6,7 +6,12 @@ import cv2
 import base64
 from PIL import Image
 from io import BytesIO   
-from gaze_tracking import GazeTracking
+try:
+    from gaze_tracking import GazeTracking
+    GAZE_TRACKING_AVAILABLE = True
+except ImportError:
+    GAZE_TRACKING_AVAILABLE = False
+    print("Warning: gaze_tracking not available. Gaze tracking will be disabled.")
 from tensorflow.keras import Model
 from tensorflow.keras.layers import (
     Add,
@@ -23,7 +28,10 @@ from tensorflow.keras.regularizers import l2
 import wget
 from time import time
 
-gaze = GazeTracking()
+if GAZE_TRACKING_AVAILABLE:
+    gaze = GazeTracking()
+else:
+    gaze = None
 
 def load_darknet_weights(model, weights_file):
     wf = open(weights_file, 'rb')
@@ -61,7 +69,7 @@ def load_darknet_weights(model, weights_file):
 
             conv_shape = (filters, in_dim, size, size)
             conv_weights = np.fromfile(
-                wf, dtype=np.float32, count=np.product(conv_shape))
+                wf, dtype=np.float32, count=np.prod(conv_shape))
             conv_weights = conv_weights.reshape(
                 conv_shape).transpose([2, 3, 1, 0])
 
@@ -433,26 +441,30 @@ def get_frame(imgData):
     ret, jpeg = cv2.imencode('.jpg', image)
     jpg_as_text = base64.b64encode(jpeg)
 
-    gaze.refresh(image)
-
-    frame = gaze.annotated_frame()
-    eye_movements = ""
-
-    if gaze.is_blinking():
-        eye_movements = 1
-        print("Blinking")
-    elif gaze.is_right():
-        eye_movements = 4
-        print("Looking right")
-    elif gaze.is_left():
-        eye_movements = 3
-        print("Looking left")
-    elif gaze.is_center():
-        eye_movements = 2
-        print("Looking center")
+    eye_movements = 0
+    if GAZE_TRACKING_AVAILABLE and gaze is not None:
+        gaze.refresh(image)
+        frame = gaze.annotated_frame()
+        
+        if gaze.is_blinking():
+            eye_movements = 1
+            print("Blinking")
+        elif gaze.is_right():
+            eye_movements = 4
+            print("Looking right")
+        elif gaze.is_left():
+            eye_movements = 3
+            print("Looking left")
+        elif gaze.is_center():
+            eye_movements = 2
+            print("Looking center")
+        else:
+            eye_movements = 0
+            print("Not found!")
     else:
+        # Gaze tracking disabled
         eye_movements = 0
-        print("Not found!")
+    
     print(eye_movements)
 
     proctorDict = dict()  

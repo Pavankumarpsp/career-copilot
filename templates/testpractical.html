@@ -310,14 +310,17 @@
   </div>
 </div>
 
-<!-- LIVE PROCTORING FEED (Server-Side) -->
-<div id="proctoring-feed"
-  style="position: fixed; bottom: 20px; right: 20px; width: 200px; height: 150px; border: 2px solid #dc3545; z-index: 1000; background: black;">
-  <img src="{{ url_for('video_feed') }}" style="width: 100%; height: 100%; object-fit: cover;" alt="Live Proctoring">
+<!-- LIVE CAMERA PROCTORING FEED -->
+<div id="proctoring-container" style="position: fixed; bottom: 20px; right: 20px; z-index: 1000; display: none;">
+  <div style="background: white; padding: 8px; border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
+    <div style="background: #28a745; color: white; padding: 4px 8px; text-align: center; font-size: 12px; font-weight: bold; border-radius: 4px 4px 0 0;">
+      🎥 Proctoring Active
+    </div>
+    <video id="stream" width="320" height="240" style="display: block; border-radius: 0 0 4px 4px;" autoplay playsinline></video>
+  </div>
 </div>
 
-<!-- Hidden Elements for Webcam Capture -->
-<video id="stream" width="320" height="240" style="display:none;" autoplay></video>
+<!-- Hidden Canvas for Snapshot Capture -->
 <canvas id="capture" width="320" height="240" style="display:none;"></canvas>
 
 <!-- Hidden inputs for final submission if needed, or we submit via AJAX -->
@@ -331,6 +334,11 @@
   // --- PROCTORING & TIMER LOGIC ---
   var tid = "{{test_id}}";
   var vid = "{{proctortypep}}"; // "0" = AI Proctoring, "1" = Live/Other?
+  console.log("========== PRACTICAL TEST PROCTORING ==========");
+  console.log("Test ID:", tid);
+  console.log("Proctoring Type:", vid);
+  console.log("==============================================");
+  
   var cameraStream = null;
   var videoElement = document.getElementById("stream");
   var canvasElement = document.getElementById("capture");
@@ -341,32 +349,98 @@
   var audioLength = 0;
 
   function startProctoring() {
-    if (vid == "0") {
+    console.log("▶ startProctoring() called");
+    console.log("Proctoring type check: vid == '0'?", vid == "0");
+    
+    if (vid == "0" || vid === 0) {
+      console.log("✓ Camera proctoring enabled - initializing...");
+      
+      // Show proctoring container
+      var proctoringContainer = document.getElementById('proctoring-container');
+      if (proctoringContainer) {
+        proctoringContainer.style.display = "block";
+        console.log("✓ Proctoring container made visible");
+      } else {
+        console.error("✗ Proctoring container not found!");
+      }
+      
       startStreaming();
       captureSnapshot(); // Loop
     } else {
+      console.log("ℹ Live proctoring mode (TokBox) - type:", vid);
       // Live proctoring (TokBox) handled by iframe script
     }
 
     // Timer
     var durationSeconds = parseInt("{{duration}}");
+    console.log("Starting timer with duration:", durationSeconds, "seconds");
     startTimer(durationSeconds);
 
-    // Window Focus/Blur
-    window.onblur = function () {
-      // alert("Don't change window!"); // Maybe too intrusive?
-      // Log event to server
-      $.ajax({ data: { 'testid': tid }, type: "POST", url: "/window_event" });
-    };
+    // ===== FULLSCREEN & TAB SWITCHING DETECTION =====
+    // Request fullscreen
+    requestFullscreen();
+    
+    // Detect fullscreen exit
+    document.addEventListener('fullscreenchange', function() {
+      if (!document.fullscreenElement) {
+        console.warn("⚠️ FULLSCREEN EXITED!");
+        logProctorEvent('fullscreen_exit', 'Student exited fullscreen');
+        alert('⚠️ You must stay in fullscreen mode during the exam!\n\nEntering fullscreen mode now...');
+        requestFullscreen();
+      } else {
+        console.log("✓ Fullscreen mode active");
+      }
+    });
+    
+    // Detect tab/window switching
+    document.addEventListener('visibilitychange', function() {
+      if (document.hidden) {
+        console.warn("⚠️ TAB SWITCHED AWAY!");
+        logProctorEvent('tab_switch_away', 'Student switched to another tab');
+        alert('⚠️ Tab switching detected!\n\nPlease return to the exam tab immediately.');
+      } else {
+        console.log("✓ Tab is now visible");
+        logProctorEvent('tab_switch_back', 'Student returned to exam tab');
+      }
+    });
+    
+    // Detect window focus loss
+    window.addEventListener('blur', function() {
+      console.warn("⚠️ WINDOW LOST FOCUS!");
+      logProctorEvent('window_blur', 'Student clicked outside the exam window');
+    });
+    
+    window.addEventListener('focus', function() {
+      console.log("✓ Window regained focus");
+      logProctorEvent('window_focus', 'Student returned to exam window');
+    });
   }
 
   function startStreaming() {
+    console.log("▶ startStreaming() called");
+    
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      console.log("📹 Requesting camera and microphone access...");
+      
       navigator.mediaDevices.getUserMedia({ video: true, audio: true })
         .then(function (stream) {
+          console.log("✓ Camera access granted!");
           cameraStream = stream;
-          videoElement.srcObject = stream;
-          videoElement.play();
+          
+          if (videoElement) {
+            videoElement.srcObject = stream;
+            videoElement.play();
+            console.log("✓ Video stream started and playing");
+            
+            // Update indicator to show active status
+            var indicator = document.querySelector('#proctoring-container > div > div:first-child');
+            if (indicator) {
+              indicator.style.background = "#28a745";
+              indicator.innerHTML = "✓ Recording";
+            }
+          } else {
+            console.error("✗ Video element not found in DOM");
+          }
 
           // Audio Setup
           audioContext = new AudioContext();
@@ -387,35 +461,48 @@
               audioValues += array[i];
             }
           };
+          console.log("✓ Audio analysis setup complete");
         })
-        .catch(function (err) { console.log("Camera Error: " + err); });
+        .catch(function (err) { 
+          console.error("✗ Camera access error:", err);
+          alert("❌ Camera access denied!\n\nYou must allow camera and microphone access to take this proctored exam.\n\nPlease:\n1. Click the camera icon in the address bar\n2. Allow camera and microphone\n3. Refresh the page");
+        });
+    } else {
+      console.error("✗ getUserMedia not supported in this browser");
+      alert("❌ Your browser doesn't support camera access.\n\nPlease use:\n• Google Chrome\n• Mozilla Firefox\n• Microsoft Edge");
     }
   }
 
   function captureSnapshot() {
-    if (cameraStream) {
+    if (cameraStream && videoElement && canvasElement) {
       var ctx = canvasElement.getContext('2d');
-      ctx.drawImage(videoElement, 0, 0, 320, 240); // Adjusted height for 4:3 aspect ratio
+      ctx.drawImage(videoElement, 0, 0, 320, 240);
       var dataURL = canvasElement.toDataURL("image/png");
       var res = dataURL.replace("data:image/png;base64,", "");
 
       var avgAudio = audioLength ? (audioValues / audioLength) : 0;
 
+      console.log("📸 Capturing snapshot - Audio avg:", avgAudio.toFixed(2));
+
       // Send to server
       $.post("/video_feed", {
         data: { 'imgData': res, 'voice_db': avgAudio, 'testid': tid }
-      }, function (resp) {
-        // resp is now JSON { status, annotated_feed }
-        if (resp.status === 'success' && resp.annotated_feed) {
-          // Update the visible image with the annotated frame from server
-          var img = document.querySelector("#proctoring-feed img");
-          if (img) {
-            img.src = "data:image/jpeg;base64," + resp.annotated_feed;
-          }
+      })
+      .done(function (resp) {
+        console.log("✓ Server response:", resp);
+        if (resp.status === 'success') {
+          console.log("✓ Proctoring data saved successfully");
+        } else if (resp.status === 'error') {
+          console.error("✗ Server error:", resp.message);
         }
+      })
+      .fail(function(jqXHR, textStatus, errorThrown) {
+        console.error("✗ Failed to send snapshot:", textStatus, errorThrown);
       });
+    } else {
+      console.warn("⚠ Camera stream or elements not ready");
     }
-    setTimeout(captureSnapshot, 1000); // Let's stick to 1000ms (1s) to balance load.
+    setTimeout(captureSnapshot, 1000);
   }
 
   function startTimer(duration) {
@@ -439,6 +526,38 @@
 
       // Update time on server every 5s? (Optional)
     }, 1000);
+  }
+
+  // Helper function to request fullscreen
+  function requestFullscreen() {
+    var elem = document.documentElement;
+    if (elem.requestFullscreen) {
+      elem.requestFullscreen().catch(err => {
+        console.error('Fullscreen request failed:', err);
+      });
+    } else if (elem.webkitRequestFullscreen) {
+      elem.webkitRequestFullscreen();
+    } else if (elem.mozRequestFullScreen) {
+      elem.mozRequestFullScreen();
+    } else if (elem.msRequestFullscreen) {
+      elem.msRequestFullscreen();
+    }
+  }
+  
+  // Log proctoring events to server
+  function logProctorEvent(eventType, eventDescription) {
+    $.ajax({
+      type: 'POST',
+      url: '/window_event',
+      data: {
+        'testid': tid,
+        'event_type': eventType,
+        'event_description': eventDescription
+      },
+      error: function(err) {
+        console.error('Failed to log proctoring event:', err);
+      }
+    });
   }
 
   // START EVERYTHING

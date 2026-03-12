@@ -121,9 +121,8 @@
             <div class="form-group">
               <div class="container" id="videocheck" style="display: none;">
                 <div class="justify-content-center align-items-center">
-                  <video id="stream" width="320" height="320">
-                    <canvas id="capture" width="320" height="320"></canvas>
-                  </video>
+                  <video id="stream" width="320" height="320" autoplay playsinline></video>
+                  <canvas id="capture" width="320" height="320" style="display: none;"></canvas>
                 </div>
               </div>
             </div>
@@ -134,6 +133,8 @@
   </section>
 </main>
 <script>
+  var tid = "{{ tid }}";
+  console.log("Test ID:", tid);
   var nos;
   var curr = 0;
   var data = {};
@@ -150,14 +151,76 @@
     setTimeout(function () { x.className = x.className.replace("show", ""); }, 10000);
   }
 
-  window.onfocus = function (event) {
-    mySnackBar();
+  // ===== FULLSCREEN & TAB SWITCHING DETECTION =====
+  var examStarted = false;
+  
+  function requestFullscreen() {
+    var elem = document.documentElement;
+    if (elem.requestFullscreen) {
+      elem.requestFullscreen().catch(err => {
+        console.error('Fullscreen request failed:', err);
+      });
+    } else if (elem.webkitRequestFullscreen) {
+      elem.webkitRequestFullscreen();
+    } else if (elem.mozRequestFullScreen) {
+      elem.mozRequestFullScreen();
+    } else if (elem.msRequestFullscreen) {
+      elem.msRequestFullscreen();
+    }
+  }
+  
+  function logProctorEvent(eventType, eventDescription) {
     $.ajax({
-      data: { 'testid': tid },
-      type: "POST",
-      url: "/window_event"
+      type: 'POST',
+      url: '/window_event',
+      data: {
+        'testid': tid,
+        'event_type': eventType,
+        'event_description': eventDescription
+      },
+      error: function(err) {
+        console.error('Failed to log proctoring event:', err);
+      }
     });
-  };
+  }
+  
+  // Detect fullscreen exit
+  document.addEventListener('fullscreenchange', function() {
+    if (examStarted && !document.fullscreenElement) {
+      console.warn("⚠️ FULLSCREEN EXITED!");
+      logProctorEvent('fullscreen_exit', 'Student exited fullscreen');
+      alert('⚠️ You must stay in fullscreen mode during the exam!\n\nEntering fullscreen mode now...');
+      requestFullscreen();
+    }
+  });
+  
+  // Detect tab/window switching
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden && examStarted) {
+      console.warn("⚠️ TAB SWITCHED AWAY!");
+      logProctorEvent('tab_switch_away', 'Student switched to another tab');
+      alert('⚠️ Tab switching detected!\n\nPlease return to the exam tab immediately.');
+    } else if (!document.hidden && examStarted) {
+      console.log("✓ Tab is now visible");
+      logProctorEvent('tab_switch_back', 'Student returned to exam tab');
+    }
+  });
+  
+  // Detect window focus loss
+  window.addEventListener('blur', function() {
+    if (examStarted) {
+      console.warn("⚠️ WINDOW LOST FOCUS!");
+      logProctorEvent('window_blur', 'Student clicked outside the exam window');
+    }
+  });
+  
+  window.addEventListener('focus', function() {
+    if (examStarted) {
+      console.log("✓ Window regained focus");
+      logProctorEvent('window_focus', 'Student returned to exam window');
+      mySnackBar();
+    }
+  });
 
   var stream = document.getElementById("stream");
   var capture = document.getElementById("capture");
@@ -168,18 +231,46 @@
   var length = null;
 
   function startStreaming() {
+    console.log("▶ startStreaming() called");
 
     var mediaSupport = 'mediaDevices' in navigator;
+    console.log("Media devices supported:", mediaSupport);
+    
     navigator.getUserMedia = navigator.getUserMedia ||
       navigator.webkitGetUserMedia ||
       navigator.mozGetUserMedia;
 
     if (mediaSupport && null == cameraStream) {
+      console.log("📹 Requesting camera and microphone access...");
+      
       navigator.mediaDevices.getUserMedia({ video: true, audio: true })
         .then(function (mediaStream) {
+          console.log("✓ Camera access granted!");
           cameraStream = mediaStream;
-          stream.srcObject = mediaStream;
-          stream.play();
+          
+          var streamElement = document.getElementById('stream');
+          if (streamElement) {
+            streamElement.srcObject = mediaStream;
+            streamElement.play();
+            console.log("✓ Video stream started");
+          } else {
+            console.error("✗ Stream element not found");
+          }
+          
+          // Update status indicator
+          var statusDiv = document.getElementById('proctor-status');
+          if (statusDiv) {
+            statusDiv.className = 'alert alert-success text-center';
+            statusDiv.innerHTML = '<strong>✓ Proctoring Active</strong> - Camera recording...';
+          }
+          
+          // Update UI to show camera is active
+          var videoDiv = document.getElementById('videocheck');
+          if (videoDiv) {
+            videoDiv.style.border = "3px solid green";
+          }
+          
+          // Setup audio analysis
           audioContext = new AudioContext();
           analyser = audioContext.createAnalyser();
           microphone = audioContext.createMediaStreamSource(mediaStream);
@@ -204,12 +295,24 @@
           }
         })
         .catch(function (err) {
-          console.log("Unable to access camera: " + err);
+          console.error("✗ Camera access error:", err);
+          alert("❌ Camera access denied or error: " + err.message + "\n\nYou must allow camera and microphone access to take this proctored exam.\n\nPlease:\n1. Click the camera icon in the address bar\n2. Allow camera and microphone\n3. Refresh the page");
+          
+          // Show error in UI
+          var statusDiv = document.getElementById('proctor-status');
+          if (statusDiv) {
+            statusDiv.className = 'alert alert-danger text-center';
+            statusDiv.innerHTML = '<strong>✗ Camera Access Denied</strong> - You must allow camera permissions to continue.';
+          }
         });
     }
-    else {
-      alert('Your browser does not support media devices.');
+    else if (!mediaSupport) {
+      console.error("✗ Media devices not supported in this browser");
+      alert('❌ Your browser does not support media devices.\n\nPlease use a modern browser:\n• Google Chrome\n• Mozilla Firefox\n• Microsoft Edge');
       return;
+    }
+    else if (cameraStream != null) {
+      console.log("ℹ Camera stream already active");
     }
   }
 
@@ -226,29 +329,55 @@
   function captureSnapshot() {
 
     if (null != cameraStream) {
-      var ctx = capture.getContext('2d');
-      var img = new Image();
-      ctx.drawImage(stream, 0, 0, capture.width, capture.height);
-      img.src = capture.toDataURL("image/png");
-      img.width = 340;
-      var d1 = capture.toDataURL("image/png");
+      var streamElement = document.getElementById('stream');
+      var captureElement = document.getElementById('capture');
+      
+      if (!captureElement) {
+        console.error("✗ Capture canvas element not found");
+        setTimeout(captureSnapshot, 5000);
+        return;
+      }
+      
+      if (!streamElement) {
+        console.error("✗ Stream video element not found");
+        setTimeout(captureSnapshot, 5000);
+        return;
+      }
+      
+      var ctx = captureElement.getContext('2d');
+      ctx.drawImage(streamElement, 0, 0, captureElement.width, captureElement.height);
+      
+      var d1 = captureElement.toDataURL("image/png");
       var res = d1.replace("data:image/png;base64,", "");
 
       var average = values / length;
 
-      console.log(average)
-      console.log(Math.round(average - 40));
+      console.log("📸 Capturing snapshot - Audio average:", average.toFixed(2));
 
-      if (average) {
+      if (average && res) {
         $.post("/video_feed", {
           data: { 'imgData': res, 'voice_db': average, 'testid': tid }
-        },
-          function (data) {
-            console.log(data);
+        })
+          .done(function (data) {
+            console.log("✓ Server response:", data);
+            if (data.status === "success") {
+              console.log("✓ Proctoring snapshot saved successfully");
+            } else if (data.status === "error") {
+              console.error("✗ Proctoring error:", data.message);
+            }
+          })
+          .fail(function(jqXHR, textStatus, errorThrown) {
+            console.error("✗ Failed to send snapshot:", textStatus, errorThrown);
           });
+      } else {
+        console.warn("⚠ No audio data or image data available, skipping snapshot");
       }
 
+    } else {
+      console.warn("⚠ Camera stream not available, cannot capture snapshot");
     }
+    
+    // Schedule next capture
     setTimeout(captureSnapshot, 5000);
   }
 
@@ -267,6 +396,15 @@
           display_ques(1);
           make_array();
           ques_grid();
+          
+          // Mark exam as started for fullscreen/tab detection
+          examStarted = true;
+          console.log("✓ Exam started - fullscreen and tab monitoring active");
+          
+          // Request fullscreen for camera-proctored exams
+          if (vid == "0" || vid === 0) {
+            setTimeout(requestFullscreen, 1000);
+          }
         }
       });
     }
@@ -562,26 +700,58 @@
     document.getElementById('calccheck').style.display = "none"
   }
   var vid = "{{proctortype}}";
-  console.log(vid)
-  if (vid == "0") {
-    document.getElementById('videocheck').style.display = "block"
-    startStreaming();
-    captureSnapshot();
+  console.log("========== PROCTORING INITIALIZATION ==========");
+  console.log("Proctoring Type:", vid);
+  console.log("Type of vid:", typeof vid);
+  console.log("Test ID (tid):", tid);
+  console.log("==============================================");
+  
+  if (vid == "0" || vid === 0) {
+    console.log("✓ Camera proctoring ENABLED - initializing...");
+    
+    var videoDiv = document.getElementById('videocheck');
+    if (!videoDiv) {
+      console.error("✗ ERROR: videocheck element not found!");
+    } else {
+      videoDiv.style.display = "block";
+      videoDiv.style.border = "3px solid orange";
+      videoDiv.style.padding = "10px";
+      videoDiv.style.marginTop = "20px";
+      
+      // Add status indicator at the top
+      var statusDiv = document.createElement('div');
+      statusDiv.id = 'proctor-status';
+      statusDiv.className = 'alert alert-warning text-center';
+      statusDiv.innerHTML = '<strong>🎥 Proctoring Active</strong> - Camera initializing...';
+      videoDiv.insertBefore(statusDiv, videoDiv.firstChild);
+      
+      console.log("✓ Video container displayed");
+      
+      // Start streaming
+      startStreaming();
+      
+      // Start capturing after camera is ready
+      setTimeout(function() {
+        console.log("▶ Starting snapshot capture loop...");
+        captureSnapshot();
+      }, 3000);
+    }
   }
   else {
-    document.getElementById('livecheck').style.display = "block"
+    console.log("ℹ Live monitoring mode enabled (proctortype=" + vid + ")");
+    var liveDiv = document.getElementById('livecheck');
+    if (liveDiv) {
+      liveDiv.style.display = "block";
+    }
   }
 </script>
 <footer id="sticky-footer" class="py-4">
   <div class="d-flex text-center justify-content-center align-items-center" role="contentinfo">
-    <p class="font-weight-bold font-medium mb-0">Copyright © MyProctor.ai
+    <p class="font-weight-bold font-medium mb-0">Copyright © CAREER-COPILOT
       <span class="current-year">
         <script>document.write(new Date().getFullYear())</script>
       </span>. All rights reserved.
     </p>
-  </div><br>
-  <div class="d-flex text-center justify-content-center align-items-center" role="contentinfo">
-    <p class="font-weight-bold font-small mb-0"><span>Made with &#128151 By NARENDER KESWANI</span></p>
   </div>
 </footer>
 {% endblock %}

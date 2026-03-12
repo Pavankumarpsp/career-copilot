@@ -20,3 +20,12 @@ out/
 static/html/
 static/vendor/
 .vscode
+
+.DS_Store
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+*.log
+quizapp.db
+temp_*.jpg

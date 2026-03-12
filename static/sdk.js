@@ -2,7 +2,6 @@
  * Sphere Engine Compilers JavascriptSDK.
  *
  * @file API to manage SECWidget
- * @author Sphere Research Development Team
  * @version 1.0.0
  * 
  * @license Sphere Research Labs (sphere-research.com)

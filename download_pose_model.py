@@ -7,7 +7,8 @@ ctx = ssl.create_default_context()
 ctx.check_hostname = False
 ctx.verify_mode = ssl.CERT_NONE
 
-base_url = "https://raw.githubusercontent.com/narender-rk10/MyProctor.ai-AI-BASED-SMART-ONLINE-EXAMINATION-PROCTORING-SYSYTEM/master/models/pose_model/variables/"
+# Note: Download pose model files and place them in models/pose_model/variables/
+base_url = "https://example.com/pose_model/variables/"  # Update with actual model URL
 files = ["variables.data-00000-of-00001", "variables.index"]
 target_dir = "models/pose_model/variables"
 
